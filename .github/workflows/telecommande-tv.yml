@@ -24,13 +24,26 @@ jobs:
       - name: Compiler l'APK
         working-directory: telecommande-tv
         run: gradle --no-daemon assembleDebug
+      - name: Activer KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Essayer l'appli sur un émulateur
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          script: sh telecommande-tv/essai.sh
       - name: Publier l'APK
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp telecommande-tv/app/build/outputs/apk/debug/app-debug.apk TelecommandeTV.apk
           gh release delete telecommande-tv --yes --cleanup-tag || true
-          gh release create telecommande-tv TelecommandeTV.apk \
+          gh release create telecommande-tv TelecommandeTV.apk apercu-*.png \
             --title "Télécommande TV (version ${{ github.run_number }})" \
             --notes "Ouvre ce lien sur ton téléphone Android pour installer l'appli." \
             --latest=false \
