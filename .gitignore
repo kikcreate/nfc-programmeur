@@ -2,3 +2,7 @@ android/.gradle/
 android/build/
 android/app/build/
 android/local.properties
+telecommande-tv/.gradle/
+telecommande-tv/build/
+telecommande-tv/app/build/
+telecommande-tv/local.properties

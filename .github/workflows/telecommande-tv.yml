@@ -1,0 +1,37 @@
+name: Appli Android Télécommande TV
+
+on:
+  push:
+    branches: [main, "claude/project-thread-molr5l"]
+    paths: ["telecommande-tv/**", ".github/workflows/telecommande-tv.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+      - name: Compiler l'APK
+        working-directory: telecommande-tv
+        run: gradle --no-daemon assembleDebug
+      - name: Publier l'APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp telecommande-tv/app/build/outputs/apk/debug/app-debug.apk TelecommandeTV.apk
+          gh release delete telecommande-tv --yes --cleanup-tag || true
+          gh release create telecommande-tv TelecommandeTV.apk \
+            --title "Télécommande TV (version ${{ github.run_number }})" \
+            --notes "Ouvre ce lien sur ton téléphone Android pour installer l'appli." \
+            --latest=false \
+            --target "${{ github.sha }}"
