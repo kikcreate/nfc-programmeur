@@ -109,11 +109,13 @@ class JblTest {
 
     @Test fun stereoSeulementSiLesDeuxAcceptent() {
         val (f, go4, go5) = pair(f4 = Fake(Model.GO4, air, channels = true))
-        assertFalse(Duo.stereo(go4, go5))
+        assertEquals(setOf(Model.GO5), Duo.sound(go4, go5, Sound.GO4_LEFT))
         assertEquals(0, f.first.ch)
         val (g, a, b) = pair(Fake(Model.GO4, air, channels = true), Fake(Model.GO5, air, channels = true))
-        assertTrue(Duo.stereo(a, b))
+        assertTrue(Duo.sound(a, b, Sound.GO4_LEFT).isEmpty())
         assertEquals(1 to 2, g.first.ch to g.second.ch)
+        assertTrue(Duo.sound(a, b, Sound.GO5_LEFT).isEmpty())
+        assertEquals(2 to 1, g.first.ch to g.second.ch)
         Duo.stop(listOf(a, b), true)
         assertEquals(0 to 0, g.first.ch to g.second.ch)
     }
@@ -121,6 +123,15 @@ class JblTest {
     @Test fun extinctionDiteSeulementSiVraie() {
         val (_, go4, go5) = pair(f4 = Fake(Model.GO4, air, canPowerOff = true))
         assertEquals(setOf(Model.GO4), Duo.stop(listOf(go4, go5), false))
+    }
+
+    @Test fun liensSpotify() {
+        val id = "37i9dQZF1DWWMOmoXKqHTD"
+        val uri = "spotify:playlist:$id"
+        for (t in listOf(uri, "https://open.spotify.com/playlist/$id?si=abc", "Écoute ça https://open.spotify.com/intl-fr/playlist/$id",
+            "spotify:user:spotify:playlist:$id")) assertEquals(uri, Spotify.uri(t))
+        assertEquals("spotify:album:$id", Spotify.uri("https://open.spotify.com/album/$id"))
+        for (t in listOf(null, "", "https://example.com/playlist/$id", "https://open.spotify.com/playlist/court")) assertNull(Spotify.uri(t))
     }
 
     @Test fun bascule() {

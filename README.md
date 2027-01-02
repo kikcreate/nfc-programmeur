@@ -6,7 +6,7 @@ Ouvre la page en HTTPS dans Chrome sur Android, avec le NFC activé.
 
 ## JBL Duo (appli Android)
 
-Le dossier `jbl-duo/` contient une appli qui lie une JBL Go 4 et une JBL Go 5 en Auracast quand on touche une puce NFC, et les arrête au contact suivant.
+Le dossier `jbl-duo/` contient une appli qui lie une JBL Go 4 et une JBL Go 5 en Auracast quand on touche une puce NFC, lance une playlist Spotify, et arrête tout au contact suivant.
 Le protocole Bluetooth LE est non officiel. Une Go complètement éteinte ne peut pas être allumée à distance : l'appli attend qu'on appuie sur son bouton.
 APK : https://github.com/kikcreate/nfc-programmeur/releases/download/jbl-duo/JblDuo.apk
 

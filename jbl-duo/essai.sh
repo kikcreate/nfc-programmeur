@@ -7,6 +7,14 @@ adb logcat -c
 adb shell am start -W -n $P/.MainActivity
 sleep 4
 adb exec-out screencap -p > apercu-1.png
+adb shell input swipe 500 1900 500 300
+sleep 2
+adb exec-out screencap -p > apercu-3.png
+# Partage d'une playlist depuis Spotify.
+adb shell am start -W -n $P/.MainActivity -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "https://open.spotify.com/playlist/37i9dQZF1DWWMOmoXKqHTD?si=x"
+sleep 2
+adb exec-out screencap -p > apercu-4.png
+adb shell run-as $P cat shared_prefs/jbl.xml | grep -q "spotify:playlist:37i9dQZF1DWWMOmoXKqHTD"
 adb shell pm grant $P android.permission.BLUETOOTH_SCAN
 adb shell pm grant $P android.permission.BLUETOOTH_CONNECT
 adb shell svc bluetooth enable || true

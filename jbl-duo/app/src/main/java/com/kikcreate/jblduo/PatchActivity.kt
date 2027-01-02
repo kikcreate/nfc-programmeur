@@ -23,6 +23,8 @@ class PatchActivity : Activity() {
     private lateinit var bluetooth: Button
     private val main = Handler(Looper.getMainLooper())
     private var worker: Thread? = null
+    private var waitsForAudio = false
+    private var resumed = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -39,7 +41,7 @@ class PatchActivity : Activity() {
         bluetooth = Button(this).apply {
             text = "Ouvrir le Bluetooth"
             visibility = View.GONE
-            setOnClickListener { startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)); finish() }
+            setOnClickListener { startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }
         }
         setContentView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -76,13 +78,19 @@ class PatchActivity : Activity() {
             return
         }
         main.removeCallbacksAndMessages(null)
+        waitsForAudio = false
         spinner.visibility = View.VISIBLE
         bluetooth.visibility = View.GONE
         val want = Want.valueOf(intent.getStringExtra(WANT) ?: Want.TOGGLE.name)
         worker = Thread {
             try {
                 val r = Control(applicationContext) { s -> main.post { label.text = s } }.run(want)
-                main.post { done(r.text, r.needsAudio, !r.needsAudio) }
+                main.post {
+                    done(r.text, r.needsAudio, !r.needsAudio)
+                    if (want == Want.TOGGLE && r.started) {
+                        if (r.needsAudio) { waitsForAudio = true; checkAudio() } else play()
+                    }
+                }
             } catch (e: InterruptedException) { // Fenêtre fermée : rien à afficher.
             } catch (e: Exception) {
                 Journal.add("échec : $e")
@@ -97,6 +105,35 @@ class PatchActivity : Activity() {
         bluetooth.visibility = if (audio) View.VISIBLE else View.GONE
         label.text = text
         if (close) main.postDelayed({ finish() }, if (text.length > 60) 7000 else 3000)
+    }
+
+    /** Lance la playlist choisie. */
+    private fun play() {
+        val uri = Store(this).playlist ?: return
+        if (Spotify.play(this, uri)) finish()
+        else { main.removeCallbacksAndMessages(null); label.text = "Enceintes liées, mais Spotify n'est pas installé." }
+    }
+
+    /** Dès que le téléphone est connecté à une enceinte, la musique part. */
+    private fun checkAudio() {
+        if (!waitsForAudio || !resumed) return
+        if (Control(applicationContext) {}.outputs().isEmpty()) { main.postDelayed({ checkAudio() }, 1000); return }
+        waitsForAudio = false
+        bluetooth.visibility = View.GONE
+        label.text = "C'est parti !"
+        main.postDelayed({ finish() }, 3000)
+        play()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        resumed = true
+        checkAudio()
+    }
+
+    override fun onPause() {
+        resumed = false
+        super.onPause()
     }
 
     override fun onDestroy() {

@@ -78,7 +78,8 @@ object P4 {
     private fun packet(cmd: Int, d: ByteArray) =
         bytes(0x00, 0xDD, cmd and 0xFF, cmd shr 8, 1, 0, d.size and 0xFF, d.size shr 8) + d
 
-    fun get(feature: Int) = packet(GET, bytes(feature and 0xFF, feature shr 8))
+    fun get(vararg features: Int) =
+        packet(GET, features.fold(ByteArray(0)) { a, f -> a + bytes(f and 0xFF, f shr 8) })
     fun set(feature: Int, value: Int) = packet(SET, bytes(feature and 0xFF, feature shr 8, 1, 0, value))
 
     fun parse(b: ByteArray): List<Frame> {
@@ -170,6 +171,15 @@ class Speaker(val model: Model, private val pipe: Pipe) {
         }
     }
 
+    /**
+     * Lecture seule des réglages voisins de l'Auracast et du rôle, pour le diagnostic :
+     * la commande de canal de la Go 5 n'est documentée nulle part.
+     */
+    fun probe() {
+        if (!model.p4) return
+        for (first in listOf(0x2000, 0x2010, 0x2C00, 0x2C10)) ask(P4.get(*IntArray(16) { first + it }))
+    }
+
     /** Commandes de veille connues sur les PartyBox, jamais confirmées sur les Go. */
     fun wake() { ask(Aa.packet(0x03, 5)) }
 
@@ -182,6 +192,12 @@ class Speaker(val model: Model, private val pipe: Pipe) {
         }
         return !pipe.open
     }
+}
+
+enum class Sound(val label: String, val go4: Int, val go5: Int) {
+    GO4_LEFT("Stéréo : Go 4 à gauche, Go 5 à droite", 1, 2),
+    GO5_LEFT("Stéréo : Go 5 à gauche, Go 4 à droite", 2, 1),
+    SAME("Le même son sur les deux", 0, 0)
 }
 
 enum class Outcome { LINKED, ASKED, REFUSED }
@@ -224,14 +240,14 @@ object Duo {
         return if (accepted) Outcome.ASKED else Outcome.REFUSED
     }
 
-    /** Gauche sur la première, droite sur la seconde. Sans l'accord des deux, tout revient en normal. */
-    fun stereo(left: Speaker, right: Speaker): Boolean {
-        val l = left.channel(1)
-        val r = right.channel(2)
-        if (l && r) return true
-        left.channel(0)
-        right.channel(0)
-        return false
+    /** Répartit les canaux. Rend les enceintes qui refusent ; au moindre refus, tout revient en normal. */
+    fun sound(go4: Speaker, go5: Speaker, s: Sound): Set<Model> {
+        val refused = HashSet<Model>()
+        if (!go4.channel(s.go4)) refused += Model.GO4
+        if (!go5.channel(s.go5)) refused += Model.GO5
+        if (s == Sound.SAME) return emptySet()
+        if (refused.isNotEmpty()) { go4.channel(0); go5.channel(0) }
+        return refused
     }
 
     /** Sépare puis tente d'éteindre. Rend les enceintes qui se sont vraiment éteintes. */

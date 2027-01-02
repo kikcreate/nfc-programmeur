@@ -12,7 +12,7 @@ import java.io.IOException
 enum class Want { TOGGLE, ON, OFF }
 
 /** [needsAudio] : les enceintes sont liées mais le téléphone n'est connecté à aucune. */
-class Result(val text: String, val needsAudio: Boolean = false)
+class Result(val text: String, val needsAudio: Boolean = false, val started: Boolean = false)
 
 class Store(ctx: Context) {
     private val p = ctx.getSharedPreferences("jbl", Context.MODE_PRIVATE)
@@ -22,13 +22,27 @@ class Store(ctx: Context) {
         get() = Memory.valueOf(p.getString("memory", null) ?: Memory.OFF.name)
         set(v) = p.edit().putString("memory", v.name).apply()
 
-    /** Null tant que la stéréo n'a pas été essayée. */
-    var stereo: Boolean?
-        get() = if (p.contains("stereo")) p.getBoolean("stereo", false) else null
-        set(v) = p.edit().putBoolean("stereo", v == true).apply()
+    /** Vrai quand les canaux gauche et droite sont répartis sur les enceintes. */
+    var stereo: Boolean
+        get() = p.getBoolean("stereo", false)
+        set(v) = p.edit().putBoolean("stereo", v).apply()
+
+    /** Réglage choisi dans l'appli. */
+    var sound: Sound
+        get() = Sound.valueOf(p.getString("sound", null) ?: Sound.GO4_LEFT.name)
+        set(v) = p.edit().putString("sound", v.name).remove("refused").apply()
+
+    /** Enceintes qui ont refusé la stéréo ; null tant que le réglage n'a pas été essayé. */
+    var refused: String?
+        get() = p.getString("refused", null)
+        set(v) = p.edit().putString("refused", v).apply()
+
+    var playlist: String?
+        get() = p.getString("playlist", null)
+        set(v) = p.edit().putString("playlist", v).apply()
 
     fun choose(found: Collection<Found>) {
-        val e = p.edit().clear().putBoolean("ready", true)
+        val e = p.edit().remove("memory").remove("stereo").remove("refused").putBoolean("ready", true)
         for (f in found) e.putInt("tag_${f.advert.model.name}", f.advert.tag ?: 0)
         e.apply()
     }
@@ -44,7 +58,7 @@ class Control(private val ctx: Context, private val say: (String) -> Unit) {
     private val store = Store(ctx)
     private val audio = ctx.getSystemService(AudioManager::class.java)
 
-    private fun outputs() = audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+    fun outputs() = audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
         .filter { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP }.map { it.productName.toString() }
 
     private fun names(m: Collection<Model>) = m.joinToString(" et la ", "la ") { it.label }
@@ -103,27 +117,34 @@ class Control(private val ctx: Context, private val say: (String) -> Unit) {
         if (outcome == Outcome.REFUSED)
             throw IOException("Les enceintes ont refusé de se lier. Mets-les à jour dans l'appli JBL Portable, ferme-la, puis réessaie.")
         store.memory = if (outcome == Outcome.LINKED) Memory.ON else Memory.ASKED
-        if (store.stereo != false) {
-            say("J'essaie la stéréo…")
-            store.stereo = Duo.stereo(go4, go5)
-            Journal.add("stéréo : ${store.stereo}")
+        val sound = store.sound
+        if (sound == Sound.SAME) {
+            if (store.stereo) { say("Je remets le même son sur les deux…"); Duo.sound(go4, go5, sound); store.stereo = false }
+        } else if (store.refused.isNullOrEmpty()) {
+            say("Je règle la stéréo…")
+            val no = Duo.sound(go4, go5, sound)
+            store.stereo = no.isEmpty()
+            store.refused = if (no.isEmpty()) "" else names(no)
+            Journal.add("$sound : refus de $no")
+            if (Model.GO5 in no) go5.probe()
         }
         val text = when {
             outcome == Outcome.ASKED -> "Liaison demandée. Lance ta musique pour vérifier."
-            store.stereo == true -> "C'est parti ! Go 4 à gauche, Go 5 à droite."
+            store.stereo -> "C'est parti ! ${sound.label}."
+            sound != Sound.SAME -> "C'est parti ! Les deux jouent le même son : la stéréo est refusée par ${store.refused}."
             else -> "C'est parti ! Les deux enceintes jouent ensemble."
         }
         if (outputs().isEmpty())
-            return Result("$text\nIl reste à connecter le téléphone à la Go 4 dans le Bluetooth.", true)
-        return Result(text)
+            return Result("$text\nIl reste à connecter le téléphone à la Go 4 dans le Bluetooth.", true, true)
+        return Result(text, started = true)
     }
 
     private fun stop(speakers: List<Speaker>): Result {
         say("J'arrête les enceintes…")
-        if (audio.isMusicActive) for (a in intArrayOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP))
-            audio.dispatchMediaKeyEvent(KeyEvent(a, KeyEvent.KEYCODE_MEDIA_PAUSE))
-        val off = Duo.stop(speakers, store.stereo == true)
+        if (audio.isMusicActive) audio.press(KeyEvent.KEYCODE_MEDIA_PAUSE)
+        val off = Duo.stop(speakers, store.stereo)
         store.memory = Memory.OFF
+        store.stereo = false
         Journal.add("éteintes : $off")
         val still = speakers.map { it.model } - off
         return Result(

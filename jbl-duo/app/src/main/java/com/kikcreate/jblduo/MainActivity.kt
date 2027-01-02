@@ -17,7 +17,10 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.RadioButton
+import android.widget.RadioGroup
 import android.widget.ScrollView
 import android.widget.TextView
 
@@ -27,6 +30,13 @@ class MainActivity : Activity() {
     private var searching = false
     private lateinit var status: TextView
     private lateinit var writeBtn: Button
+    private lateinit var scroll: ScrollView
+    private lateinit var playlist: EditText
+
+    private fun say(text: String) {
+        status.text = text
+        scroll.smoothScrollTo(0, 0)
+    }
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
@@ -62,8 +72,40 @@ class MainActivity : Activity() {
         button("Lier les deux enceintes") { launch(Want.ON) }
         button("Arrêter") { launch(Want.OFF) }
 
-        label("3. Programme la puce", 18f, true)
-        label("Ensuite, touche la puce avec le téléphone déverrouillé : une fois pour lancer, une fois pour arrêter.")
+        label("3. Règle le son", 18f, true)
+        label("Ton choix s'applique tout de suite. La Go 4 et la Go 5 sont deux modèles différents : si l'une refuse la stéréo, l'appli te le dit et remet le même son partout.")
+        root.addView(RadioGroup(this).apply {
+            for (s in Sound.entries) addView(RadioButton(this@MainActivity).apply {
+                text = s.label
+                textSize = 15f
+                id = s.ordinal + 1
+                setPadding(dp(6), dp(10), 0, dp(10))
+                setOnClickListener {
+                    Store(this@MainActivity).sound = s
+                    if (Store(this@MainActivity).ready) launch(Want.ON)
+                }
+            })
+            check(Store(this@MainActivity).sound.ordinal + 1)
+        })
+
+        label("4. Choisis ta playlist Spotify", 18f, true)
+        label("Dans Spotify, ouvre la playlist, puis Partager → Plus → JBL Duo. Tu peux aussi coller son lien ici. Vide le champ pour ne rien lancer.")
+        playlist = EditText(this).apply {
+            hint = "https://open.spotify.com/playlist/…"
+            textSize = 15f
+            setSingleLine()
+            setText(Store(this@MainActivity).playlist ?: "")
+            root.addView(this)
+        }
+        button("Enregistrer la playlist") { savePlaylist(playlist.text.toString()) }
+        button("Écouter la playlist") {
+            val uri = Store(this).playlist
+            if (uri == null) say("Enregistre d'abord une playlist.")
+            else if (!Spotify.play(this, uri)) say("Spotify n'est pas installé.")
+        }
+
+        label("5. Programme la puce", 18f, true)
+        label("Ensuite, touche la puce avec le téléphone déverrouillé : une fois pour lier les enceintes et lancer la playlist, une fois pour tout arrêter. Une puce déjà programmée reste valable.")
         writeBtn = button("Écrire sur une puce") { if (writing) stopWriting("Annulé.") else startWriting() }
 
         label("Un souci ?", 18f, true)
@@ -71,11 +113,12 @@ class MainActivity : Activity() {
         button("Copier le diagnostic") {
             val s = Store(this)
             val text = "JBL Duo ${packageManager.getPackageInfo(packageName, 0).versionName}, Android ${Build.VERSION.RELEASE}, " +
-                "${Build.MODEL}, mémoire ${s.memory}, stéréo ${s.stereo}\n${Journal.text()}"
+                "${Build.MODEL}, mémoire ${s.memory}, son ${s.sound}, stéréo ${s.stereo}, refus ${s.refused}\n${Journal.text()}"
             getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("JBL Duo", text))
-            status.text = "Diagnostic copié."
+            say("Diagnostic copié.")
         }
-        setContentView(ScrollView(this).apply { addView(root) })
+        scroll = ScrollView(this).apply { addView(root) }
+        setContentView(scroll)
 
         status.text = when {
             nfc == null -> "Ce téléphone n'a pas de NFC."
@@ -83,16 +126,35 @@ class MainActivity : Activity() {
             !Store(this).ready -> "Commence par rechercher tes enceintes."
             else -> "Prêt."
         }
+        if (savedInstanceState == null) shared(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        shared(intent)
+    }
+
+    private fun shared(i: Intent) {
+        if (i.action == Intent.ACTION_SEND) savePlaylist(i.getStringExtra(Intent.EXTRA_TEXT) ?: "")
+    }
+
+    private fun savePlaylist(text: String) {
+        val uri = Spotify.uri(text)
+        if (uri == null && text.isNotBlank())
+            return say("Je ne reconnais pas ce lien. Dans Spotify, utilise Partager → Copier le lien.")
+        Store(this).playlist = uri
+        playlist.setText(uri ?: "")
+        say(if (uri == null) "La puce ne lancera plus Spotify." else "Playlist enregistrée. La puce la lancera.")
     }
 
     private fun launch(want: Want) {
-        if (!Store(this).ready) { status.text = "Recherche d'abord tes enceintes."; return }
+        if (!Store(this).ready) { say("Recherche d'abord tes enceintes."); return }
         startActivity(Intent(this, PatchActivity::class.java).putExtra(PatchActivity.WANT, want.name))
     }
 
     override fun onRequestPermissionsResult(code: Int, names: Array<out String>, results: IntArray) {
         if (allowed()) return search()
-        status.text = "Sans l'accès aux appareils à proximité, l'appli ne voit pas tes enceintes. Autorise-le dans les réglages."
+        say("Sans l'accès aux appareils à proximité, l'appli ne voit pas tes enceintes. Autorise-le dans les réglages.")
         if (permissions().none { shouldShowRequestPermissionRationale(it) })
             startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
     }
@@ -101,7 +163,7 @@ class MainActivity : Activity() {
         if (!allowed()) return requestPermissions(permissions(), 1)
         if (searching) return
         searching = true
-        status.text = "Recherche en cours…"
+        say("Recherche en cours…")
         Thread {
             val text = try {
                 val scan = Scanner(applicationContext) { true }
@@ -119,16 +181,16 @@ class MainActivity : Activity() {
                         if (Build.VERSION.SDK_INT < 31) " Active aussi la localisation du téléphone." else ""
                 } finally { scan.stop() }
             } catch (e: Exception) { e.message ?: "La recherche a échoué." }
-            runOnUiThread { searching = false; status.text = text }
+            runOnUiThread { searching = false; say(text) }
         }.start()
     }
 
     private fun startWriting() {
-        val adapter = nfc ?: return run { status.text = "Ce téléphone n'a pas de NFC." }
-        if (!adapter.isEnabled) { status.text = "Active le NFC dans les réglages du téléphone."; return }
+        val adapter = nfc ?: return run { say("Ce téléphone n'a pas de NFC.") }
+        if (!adapter.isEnabled) { say("Active le NFC dans les réglages du téléphone."); return }
         writing = true
         writeBtn.text = "Annuler"
-        status.text = "Approche la puce du dos du téléphone…"
+        say("Approche la puce du dos du téléphone…")
         val msg = NdefMessage(
             NdefRecord.createUri("jblduo://toggle"),
             NdefRecord.createApplicationRecord(packageName)
@@ -158,7 +220,7 @@ class MainActivity : Activity() {
             "Contact perdu, réessaie sans bouger le téléphone."
         }
         runOnUiThread {
-            if (error != null) status.text = "$error Approche une autre puce ou annule."
+            if (error != null) say("$error Approche une autre puce ou annule.")
             else stopWriting("Puce programmée ! Éloigne le téléphone, puis touche-la.")
         }
     }
@@ -166,7 +228,7 @@ class MainActivity : Activity() {
     private fun stopWriting(msg: String) {
         writing = false
         writeBtn.text = "Écrire sur une puce"
-        status.text = msg
+        say(msg)
         // Petit délai : sinon la puce encore sous le téléphone se déclenche tout de suite.
         writeBtn.postDelayed({ if (!writing && !isDestroyed) nfc?.disableReaderMode(this) }, 2000)
     }
